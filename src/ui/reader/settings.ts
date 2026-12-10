@@ -7,6 +7,7 @@ import { Button, IconButton, Chip, Toggle, Slider, Segmented, Sheet, showToast }
 import { VoicePicker } from './voices.js';
 import { appTheme, setAppTheme, AppTheme } from '../theme.js';
 import { attachFlux, fluxEnabled, setFluxEnabled } from '../flux.js';
+import { keepAwakeEnabled, keepAwakeSupported, setKeepAwake } from '../awake.js';
 
 type Tab = 'look' | 'audio';
 
@@ -160,6 +161,8 @@ function appearance(redraw: () => void): Node[] {
     seg('Progress', 'progress', [['scrubber', 'Scrubber'], ['bar', 'Bar'], ['both', 'Both']]),
     hint('Tapping the page shows or hides the bars. Turn pages with the arrows, a swipe or the keyboard, or turn on edge-tap navigation to use the left and right 30% of the page. “Two-up” shows a two-page spread in landscape.')));
   out.push(grp('Interface',
+    keepAwakeSupported() ? Toggle({ label: 'Screen always on', checked: keepAwakeEnabled(), onChange: v => setKeepAwake(v) }) : null,
+    keepAwakeSupported() ? hint('Stops the screen from dimming or locking while Marginalia is open.') : null,
     isPdf ? null : toggle('Highlight mode (press and hold to select text)', 'highlightMode'),
     toggle('Immersive bars (bars float over the text)', 'immersive'),
     isPdf ? null : toggle('Keep dictionary button visible when bars are hidden', 'dictFloat'),
