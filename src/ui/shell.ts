@@ -26,7 +26,7 @@ const CSS = `
   display:none;align-items:center;justify-content:center;border:2px dashed var(--v2-accent);border-radius:var(--v2-r-xl);pointer-events:none;
   background:color-mix(in srgb,var(--v2-bg) 82%,transparent);color:var(--v2-accent-text);font:600 var(--v2-t-md)/1 var(--v2-sans)}
 body.dragging .v2-drop{display:flex}
-.v2-fs{display:none;position:fixed;top:calc(var(--sat) + 6px);right:calc(var(--sar) + 6px);z-index:var(--z-overlay);width:32px;height:32px;padding:0;border:0;border-radius:50%;
+.v2-fs{display:none;position:fixed;top:50%;left:calc(var(--sal) + 6px);transform:translateY(-50%);z-index:var(--z-overlay);width:32px;height:32px;padding:0;border:0;border-radius:50%;
   align-items:center;justify-content:center;background:color-mix(in srgb,var(--v2-bg) 70%,transparent);color:var(--v2-fg);opacity:.55;
   -webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);-webkit-tap-highlight-color:transparent}
 .v2-fs:active{opacity:1}
