@@ -2,9 +2,7 @@
    Two layers, because phones are inconsistent: the Screen Wake Lock API, plus a tiny silent looping video
    (the "NoSleep" trick) that keeps iOS and some Android browsers awake when the lock is refused or dropped.
    Both are released when the tab is hidden, so they are re-engaged when it is visible again.
-   Flipping the Settings toggle on shows a toast with what actually happened (lock / video), for troubleshooting. */
-
-import { showToast } from './components.js';
+   This file has no imports on purpose, so it can never break the modules that load it. */
 
 const KEY = 'marginalia.keepAwake';
 // 64x64 black, 2 s, no audio track, H.264 baseline
@@ -16,7 +14,6 @@ let lock: Sentinel | null = null;
 let busy = false;
 let installed = false;
 let video: HTMLVideoElement | null = null;
-let lastErr = '';
 
 /** Always true: the video fallback works where the Wake Lock API does not. */
 export function keepAwakeSupported(): boolean { return true; }
@@ -25,17 +22,9 @@ export function keepAwakeEnabled(): boolean {
   try { return localStorage.getItem(KEY) !== '0'; } catch { return true; }
 }
 
-function describe(): string {
-  const wl = !!(lock && !lock.released);
-  const vid = !!(video && !video.paused);
-  const why = wl ? '' : ('wakeLock' in navigator ? (lastErr ? ' (' + lastErr + ')' : '') : ' (unsupported)');
-  return 'Screen-on: lock ' + (wl ? 'yes' : 'no' + why) + ', video ' + (vid ? 'yes' : 'no');
-}
-
 export function setKeepAwake(on: boolean): void {
   try { localStorage.setItem(KEY, on ? '1' : '0'); } catch { /* storage blocked */ }
   engage();
-  if (on) setTimeout(() => showToast(describe()), 800);
 }
 
 function ensureVideo(): HTMLVideoElement {
@@ -71,10 +60,10 @@ async function sync(): Promise<void> {
   busy = true;
   try {
     const s = await (navigator as any).wakeLock.request('screen') as Sentinel;
-    lock = s; lastErr = '';
+    lock = s;
     // The browser or OS can drop the lock on its own: take it again straight away.
     s.addEventListener('release', () => { if (lock === s) { lock = null; setTimeout(engage, 300); } });
-  } catch (e) { lastErr = (e as { name?: string })?.name || 'error'; /* refused (e.g. battery saver); the video fallback and the next tap retry */ }
+  } catch { /* refused (e.g. battery saver); the video fallback and the next tap retry */ }
   finally { busy = false; }
 }
 
