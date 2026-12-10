@@ -5,6 +5,7 @@
    Height uses the dynamic viewport (100dvh, with 100% fallback through the fixed <body>). */
 
 import { h, addStyle } from './dom.js';
+import { installKeepAwake } from './awake.js';
 
 const CSS = `
 .v2-shell{position:absolute;inset:0;z-index:var(--z-base);display:grid;grid-template-rows:auto minmax(0,1fr) auto;
@@ -67,6 +68,7 @@ export interface Shell { root: HTMLElement; top: HTMLElement; main: HTMLElement;
 export function AppShell(id: string, label: string): Shell {
   addStyle('v2-shell', CSS);
   installFullscreenButton();
+  installKeepAwake();
   const top = h('header', { class: 'v2-bar v2-bar-top' });
   const inner = h('div', { class: 'v2-inner' });
   const main = h('main', { class: 'v2-main', 'aria-label': label }, inner);
