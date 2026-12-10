@@ -6,6 +6,7 @@
 
 import { h, addStyle } from './dom.js';
 import { installKeepAwake } from './awake.js';
+import { installOperaFix } from './opera-fix.js'; // OPERA FIX
 
 const CSS = `
 .v2-shell{position:absolute;inset:0;z-index:var(--z-base);display:grid;grid-template-rows:auto minmax(0,1fr) auto;
@@ -69,6 +70,7 @@ export function AppShell(id: string, label: string): Shell {
   addStyle('v2-shell', CSS);
   installFullscreenButton();
   installKeepAwake();
+  installOperaFix(); // OPERA FIX
   const top = h('header', { class: 'v2-bar v2-bar-top' });
   const inner = h('div', { class: 'v2-inner' });
   const main = h('main', { class: 'v2-main', 'aria-label': label }, inner);

@@ -5,6 +5,7 @@
    Height uses the dynamic viewport (100dvh, with 100% fallback through the fixed <body>). */
 import { h, addStyle } from './dom.js';
 import { installKeepAwake } from './awake.js';
+import { installOperaFix } from './opera-fix.js'; // OPERA FIX
 const CSS = `
 .v2-shell{position:absolute;inset:0;z-index:var(--z-base);display:grid;grid-template-rows:auto minmax(0,1fr) auto;
   height:100%;height:100dvh;overflow:hidden;background-color:var(--v2-bg);
@@ -66,6 +67,7 @@ export function AppShell(id, label) {
     addStyle('v2-shell', CSS);
     installFullscreenButton();
     installKeepAwake();
+    installOperaFix(); // OPERA FIX
     const top = h('header', { class: 'v2-bar v2-bar-top' });
     const inner = h('div', { class: 'v2-inner' });
     const main = h('main', { class: 'v2-main', 'aria-label': label }, inner);
