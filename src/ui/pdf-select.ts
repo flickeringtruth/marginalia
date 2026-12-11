@@ -1,4 +1,4 @@
-/* PDF SELECT + PDF BACKGROUND (experimental).
+/* PDF SELECT + PDF BACKGROUND + PDF DICTIONARY BUTTON (experimental).
 
    PDF SELECT: PDF pages are pictures, so there was no text to select. This adds an invisible text layer (from PDF.js)
    to every page and plugs it into the reader's own selection engine, so selecting works exactly like in EPUBs:
@@ -9,6 +9,9 @@
    transparent and redraws black text in the current theme's text colour. Best for text PDFs; photos in grey
    tones are affected too. Coloured content is left as it is.
 
+   PDF DICTIONARY BUTTON: the floating dictionary button (shown when the bars are hidden) now also appears in PDFs,
+   with its "Keep dictionary button visible when bars are hidden" switch in Settings > Interface.
+
    To remove: delete this file (and build/src/ui/pdf-select.js) and the two lines marked "PDF SELECT" in v2.ts / v2.js. */
 
 import { reader } from './dom.js';
@@ -18,6 +21,7 @@ const CSS = `
   -webkit-user-select:text;user-select:text}
 .pdf-text span,.pdf-text br{color:transparent;position:absolute;white-space:pre;cursor:text;transform-origin:0 0;-webkit-user-select:text;user-select:text}
 html.pdf-clear .pdf-page,html.pdf-clear .pdf-slot{background:transparent!important;box-shadow:none!important}
+body.is-pdf.dict-float:not(.chrome-on) #dictFloat{display:flex!important}
 `;
 
 const CLEAR_KEY = 'marginalia.pdfClear';
@@ -152,22 +156,29 @@ export function mountPdfSelect(): void {
     document.querySelectorAll('canvas.pdf-page').forEach(c => { try { applyClear(c, on, fg); } catch { /* ignore */ } });
   }, 500);
 
-  // Settings > Appearance > Interface gets the option while a PDF is open.
+  // Settings > Appearance > Interface gets these options while a PDF is open.
+  const addSwitch = (grp: Element, attr: string, text: string, get: () => boolean, set: (v: boolean) => void, hintText: string | null): void => {
+    if (grp.querySelector('[' + attr + ']')) return;
+    const btn = document.createElement('button');
+    btn.type = 'button'; btn.className = 'v2-toggle'; btn.setAttribute('role', 'switch'); btn.setAttribute(attr, '');
+    btn.setAttribute('aria-checked', String(get()));
+    const label = document.createElement('span'); label.textContent = text;
+    const tr = document.createElement('span'); tr.className = 'track'; tr.setAttribute('aria-hidden', 'true');
+    const thumb = document.createElement('span'); thumb.className = 'thumb'; tr.appendChild(thumb);
+    btn.append(label, tr);
+    btn.addEventListener('click', () => { set(!get()); btn.setAttribute('aria-checked', String(get())); });
+    const nodes: HTMLElement[] = [btn];
+    if (hintText) { const p = document.createElement('p'); p.className = 'v2-hint'; p.textContent = hintText; nodes.push(p); }
+    const h3 = grp.querySelector('h3');
+    const ref = h3 ? h3.nextSibling : grp.firstChild;
+    for (const n of nodes) grp.insertBefore(n, ref);
+  };
   const inject = (): void => {
     const grp = document.querySelector('.v2-settings section.grp[aria-label="Interface"]');
-    if (!grp || grp.querySelector('[data-pdf-clear]') || !App.book || !App.book.__pdfSel) return;
-    const btn = document.createElement('button');
-    btn.type = 'button'; btn.className = 'v2-toggle'; btn.setAttribute('role', 'switch'); btn.setAttribute('data-pdf-clear', '');
-    btn.setAttribute('aria-checked', String(clearOn()));
-    const label = document.createElement('span'); label.textContent = 'Remove PDF background';
-    const track = document.createElement('span'); track.className = 'track'; track.setAttribute('aria-hidden', 'true');
-    const thumb = document.createElement('span'); thumb.className = 'thumb'; track.appendChild(thumb);
-    btn.append(label, track);
-    btn.addEventListener('click', () => { setClear(!clearOn()); btn.setAttribute('aria-checked', String(clearOn())); });
-    const hint = document.createElement('p'); hint.className = 'v2-hint'; hint.setAttribute('data-pdf-clear-hint', '');
-    hint.textContent = 'Makes the white page transparent and shows the text in your theme\u2019s text colour. Works best with text PDFs.';
-    const h3 = grp.querySelector('h3');
-    if (h3 && h3.nextSibling) { grp.insertBefore(btn, h3.nextSibling); grp.insertBefore(hint, btn.nextSibling); } else { grp.append(btn, hint); }
+    if (!grp || !App.book || !App.book.__pdfSel) return;
+    addSwitch(grp, 'data-pdf-dict', 'Keep dictionary button visible when bars are hidden', () => !!R.S.dictFloat, v => { void R.setSetting('dictFloat', v); }, null);
+    addSwitch(grp, 'data-pdf-clear', 'Remove PDF background', clearOn, setClear,
+      'Makes the white page transparent and shows the text in your theme\u2019s text colour. Works best with text PDFs.');
   };
   new MutationObserver(inject).observe(document.body, { childList: true, subtree: true });
 }
