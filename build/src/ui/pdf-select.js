@@ -1,202 +1,239 @@
-/* PDF SELECT (experimental): selectable text in PDFs.
-   PDF pages are drawn as pictures, so there was no text to select. This adds an invisible text layer (from PDF.js)
-   on top of each page, plus a touch gesture: press and hold a word to select it, drag to extend, then tap Copy.
-   The reader's own press-and-hold is off for PDFs, so the two never fight.
+/* PDF SELECT + PDF BACKGROUND (experimental).
+
+   PDF SELECT: PDF pages are pictures, so there was no text to select. This adds an invisible text layer (from PDF.js)
+   to every page and plugs it into the reader's own selection engine, so selecting works exactly like in EPUBs:
+   press and hold, drag the handles, the same menu (colours, Note, Look up, Ask AI, Copy, Share), and highlights
+   are saved and drawn again when the page reloads. It works in paged and scroll mode.
+
+   PDF BACKGROUND: Settings > Appearance > Interface > "Remove PDF background" (PDFs only). Makes the white page
+   transparent and redraws black text in the current theme's text colour. Best for text PDFs; photos in grey
+   tones are affected too. Coloured content is left as it is.
+
    To remove: delete this file (and build/src/ui/pdf-select.js) and the two lines marked "PDF SELECT" in v2.ts / v2.js. */
 import { reader } from './dom.js';
 const CSS = `
 .pdf-text{position:absolute;inset:0;overflow:hidden;line-height:1;--scale-factor:1;-webkit-text-size-adjust:none;text-size-adjust:none;
   -webkit-user-select:text;user-select:text}
 .pdf-text span,.pdf-text br{color:transparent;position:absolute;white-space:pre;cursor:text;transform-origin:0 0;-webkit-user-select:text;user-select:text}
-.pdf-text ::selection{background:rgba(0,120,255,.35);color:transparent}
-.pdf-sel-bar{position:fixed;z-index:2147483000;display:flex;gap:2px;padding:4px;border-radius:10px;background:rgba(28,28,30,.96);box-shadow:0 4px 16px rgba(0,0,0,.35)}
-.pdf-sel-bar button{min-height:36px;padding:0 14px;border:0;border-radius:8px;background:none;color:#fff;font:600 14px/1 system-ui,sans-serif;cursor:pointer}
-.pdf-sel-bar button:active{background:rgba(255,255,255,.15)}
+html.pdf-clear .pdf-page,html.pdf-clear .pdf-slot{background:transparent!important;box-shadow:none!important}
 `;
-async function addTextLayer(book, i, wrap) {
+const CLEAR_KEY = 'marginalia.pdfClear';
+const clearOn = () => { try {
+    return localStorage.getItem(CLEAR_KEY) === '1';
+}
+catch {
+    return false;
+} };
+const setClear = (v) => { try {
+    localStorage.setItem(CLEAR_KEY, v ? '1' : '0');
+}
+catch { /* ignore */ } };
+/* ---------- text layer + highlights ---------- */
+function wrap(root, s, e, make) {
+    const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    let pos = 0, n;
+    while ((n = w.nextNode())) {
+        nodes.push({ n, start: pos });
+        pos += n.data.length;
+    }
+    for (const { n: t, start } of nodes) {
+        const a = Math.max(0, s - start), b = Math.min(t.data.length, e - start);
+        if (b <= a)
+            continue;
+        const r = document.createRange();
+        r.setStart(t, a);
+        r.setEnd(t, b);
+        r.surroundContents(make());
+    }
+}
+function paint(root, ch) {
+    const list = reader().HL?.list || [];
+    const total = (root.textContent || '').length;
+    for (const h of list) {
+        if (h.ch !== ch || h.end > total)
+            continue;
+        wrap(root, h.start, h.end, () => { const m = document.createElement('mark'); m.className = 'hl'; m.setAttribute('data-id', h.id); m.setAttribute('data-color', h.color); return m; });
+    }
+}
+async function addTextLayer(book, i, host) {
     const lib = window.pdfjsLib;
-    if (!lib || !lib.renderTextLayer || !wrap || wrap.querySelector('.pdf-text'))
+    if (!lib || !lib.renderTextLayer || !host || host.querySelector('.pdf-text'))
         return;
     const page = await book.pdf.getPage(i + 1);
-    const cssW = parseFloat(wrap.style.width) || wrap.clientWidth;
+    const cssW = parseFloat(host.style.width) || host.clientWidth;
     const scale = cssW / page.getViewport({ scale: 1 }).width;
     const viewport = page.getViewport({ scale });
     const layer = document.createElement('div');
-    layer.className = 'pdf-text';
+    layer.className = 'chap pdf-text'; // "chap" + data-ch make it a text root for the reader's selection and highlights
+    layer.setAttribute('data-ch', String(i));
     layer.style.setProperty('--scale-factor', String(scale));
-    wrap.insertBefore(layer, wrap.querySelector('.pdf-links')); // links stay on top
+    host.insertBefore(layer, host.querySelector('.pdf-links')); // links stay on top
     const content = await page.getTextContent();
     await lib.renderTextLayer({ textContentSource: content, container: layer, viewport, textDivs: [] }).promise;
+    paint(layer, i);
 }
-function caretAt(x, y) {
-    const d = document;
-    let r = null;
-    if (d.caretPositionFromPoint) {
-        const p = d.caretPositionFromPoint(x, y);
-        if (p) {
-            r = document.createRange();
-            r.setStart(p.offsetNode, p.offset);
-            r.collapse(true);
+/* ---------- background removal ---------- */
+function fgColor() {
+    const v = getComputedStyle(document.documentElement).getPropertyValue('--fg').trim();
+    if (v[0] === '#' && v.length >= 7)
+        return [parseInt(v.slice(1, 3), 16), parseInt(v.slice(3, 5), 16), parseInt(v.slice(5, 7), 16)];
+    const m = v.match(/[\d.]+/g);
+    return m && m.length >= 3 ? [+m[0], +m[1], +m[2]] : [0, 0, 0];
+}
+function applyClear(c, on, fg) {
+    const ctx = c.getContext && c.getContext('2d');
+    if (!ctx || !c.width)
+        return;
+    if (!c._src) {
+        if (!on)
+            return;
+        try {
+            c._src = ctx.getImageData(0, 0, c.width, c.height);
+        }
+        catch {
+            return;
         }
     }
-    else if (d.caretRangeFromPoint)
-        r = d.caretRangeFromPoint(x, y);
-    if (!r || r.startContainer.nodeType !== 3 || !r.startContainer.parentElement?.closest('.pdf-text'))
-        return null;
-    return r;
-}
-function wordAt(c) {
-    const node = c.startContainer, text = node.data, w = /[\p{L}\p{N}'\u2019-]/u;
-    let i = c.startOffset, j = i;
-    if (!w.test(text[i] || '') && w.test(text[i - 1] || '')) {
-        i--;
-        j--;
+    const src = c._src;
+    if (!on) {
+        if (c._clr) {
+            ctx.putImageData(src, 0, 0);
+            c._clr = null;
+        }
+        return;
     }
-    while (i > 0 && w.test(text[i - 1]))
-        i--;
-    while (j < text.length && w.test(text[j]))
-        j++;
-    if (j <= i)
-        return null;
-    const r = document.createRange();
-    r.setStart(node, i);
-    r.setEnd(node, j);
-    return r;
+    const key = fg.join(',');
+    if (c._clr === key)
+        return;
+    if (c._light === undefined) {
+        let sum = 0, n = 0;
+        const d = src.data;
+        for (let i = 0; i < d.length; i += 388) {
+            sum += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+            n++;
+        }
+        c._light = n > 0 && sum / n > 150;
+    }
+    if (!c._light)
+        return; // dark PDFs are left alone
+    const out = new ImageData(new Uint8ClampedArray(src.data), src.width, src.height), d = out.data;
+    for (let i = 0; i < d.length; i += 4) {
+        const r = d[i], g = d[i + 1], b = d[i + 2];
+        if (Math.max(r, g, b) - Math.min(r, g, b) > 48)
+            continue; // coloured pixels stay as they are
+        const L = 0.299 * r + 0.587 * g + 0.114 * b;
+        d[i] = fg[0];
+        d[i + 1] = fg[1];
+        d[i + 2] = fg[2];
+        d[i + 3] = L >= 246 ? 0 : 255 - L;
+    }
+    ctx.putImageData(out, 0, 0);
+    c._clr = key;
 }
+/* ---------- mount ---------- */
 export function mountPdfSelect() {
-    const App = reader().App;
+    const R = reader();
+    const App = R.App;
     const style = document.createElement('style');
     style.textContent = CSS;
     document.head.appendChild(style);
-    // Add the text layer to every PDF page as soon as a PDF book is set.
-    const hook = (b) => {
-        if (!b || b.type !== 'pdf' || b.__pdfSel || !b.renderPageWrap)
+    // Every PDF page gets a text layer, and the background option, as soon as it is drawn.
+    const hookBook = (b) => {
+        if (!b || b.__pdfSel || b.type !== 'pdf' || !b.renderPageWrap)
             return;
         b.__pdfSel = true;
         const orig = b.renderPageWrap.bind(b);
         b.renderPageWrap = async (i, ...rest) => {
-            const wrap = await orig(i, ...rest);
-            addTextLayer(b, i, wrap).catch(() => { });
-            return wrap;
+            const host = await orig(i, ...rest);
+            try {
+                const c = host.querySelector('canvas');
+                if (c && clearOn())
+                    applyClear(c, true, fgColor());
+            }
+            catch { /* optional */ }
+            addTextLayer(b, i, host).catch(() => { });
+            return host;
         };
     };
-    let cur = App.book;
-    try {
-        Object.defineProperty(App, 'book', { configurable: true, enumerable: true, get: () => cur, set: (v) => { cur = v; hook(v); } });
-    }
-    catch { /* keep going without the hook */ }
-    hook(cur);
-    // Press-and-hold selection.
-    let timer = 0, down = null;
-    let active = false, anchor = null, synth = false;
-    let bar = null;
-    const sel = () => window.getSelection();
-    const clearBar = () => { bar?.remove(); bar = null; };
-    const showBar = () => {
-        const s = sel();
-        if (!s.rangeCount || s.isCollapsed)
-            return;
-        const rect = s.getRangeAt(0).getBoundingClientRect();
-        clearBar();
-        const copy = document.createElement('button');
-        copy.type = 'button';
-        copy.textContent = 'Copy';
-        const b = document.createElement('div');
-        b.className = 'pdf-sel-bar';
-        b.appendChild(copy);
-        document.body.appendChild(b);
-        bar = b;
-        const w = b.offsetWidth, top = rect.top - 52 < 8 ? rect.bottom + 10 : rect.top - 52;
-        b.style.left = Math.max(8, Math.min(innerWidth - w - 8, rect.left + rect.width / 2 - w / 2)) + 'px';
-        b.style.top = top + 'px';
-        copy.addEventListener('click', () => {
-            const text = sel().toString();
-            const done = () => { copy.textContent = 'Copied'; setTimeout(() => { clearBar(); sel().removeAllRanges(); }, 700); };
-            if (navigator.clipboard && navigator.clipboard.writeText)
-                navigator.clipboard.writeText(text).then(done, () => { document.execCommand('copy'); done(); });
-            else {
-                document.execCommand('copy');
-                done();
-            }
-        });
+    // The reader's selection asks the renderer which text root is under the finger.
+    const rootAt = (x, y) => {
+        const e = document.elementFromPoint(x, y);
+        return (e && e.closest && e.closest('.pdf-text')) || document.querySelector('.pdf-text');
     };
-    const extend = (x, y) => {
-        const c = caretAt(x, y);
-        if (!c || !anchor)
+    const track = (key, fn) => {
+        let cur = App[key];
+        try {
+            Object.defineProperty(App, key, { configurable: true, enumerable: true, get: () => cur, set: (v) => { cur = v; fn(v); } });
+        }
+        catch { /* keep going */ }
+        fn(cur);
+    };
+    track('book', hookBook);
+    track('r', v => { if (v && App.book && App.book.__pdfSel)
+        v.rootAt = rootAt; });
+    // The reader turns press-and-hold selection off for PDFs. For one touch on PDF text, tell it this is not a PDF.
+    let spoof = null;
+    const restore = () => { if (!spoof)
+        return; spoof.b.type = 'pdf'; R.S.highlightMode = spoof.hm; spoof = null; };
+    window.addEventListener('pointerdown', (e) => {
+        const b = App.book;
+        if (!b || !b.__pdfSel || !e.target?.closest?.('.pdf-text'))
             return;
-        const rng = document.createRange();
-        if (c.compareBoundaryPoints(Range.START_TO_START, anchor) < 0) {
-            rng.setStart(c.startContainer, c.startOffset);
-            rng.setEnd(anchor.endContainer, anchor.endOffset);
+        restore();
+        spoof = { b, hm: R.S.highlightMode };
+        b.type = 'pdf-text';
+        R.S.highlightMode = true;
+    }, { capture: true, passive: true });
+    for (const t of ['pointerup', 'pointercancel'])
+        window.addEventListener(t, () => { setTimeout(restore, 0); }, { capture: true });
+    // Background removal follows the option and the theme colour.
+    let lastOn = null, lastFg = '';
+    setInterval(() => {
+        const on = clearOn(), fg = fgColor(), key = fg.join(',');
+        document.documentElement.classList.toggle('pdf-clear', on);
+        if (on === lastOn && key === lastFg && !on)
+            return;
+        lastOn = on;
+        lastFg = key;
+        document.querySelectorAll('canvas.pdf-page').forEach(c => { try {
+            applyClear(c, on, fg);
+        }
+        catch { /* ignore */ } });
+    }, 500);
+    // Settings > Appearance > Interface gets the option while a PDF is open.
+    const inject = () => {
+        const grp = document.querySelector('.v2-settings section.grp[aria-label="Interface"]');
+        if (!grp || grp.querySelector('[data-pdf-clear]') || !App.book || !App.book.__pdfSel)
+            return;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'v2-toggle';
+        btn.setAttribute('role', 'switch');
+        btn.setAttribute('data-pdf-clear', '');
+        btn.setAttribute('aria-checked', String(clearOn()));
+        const label = document.createElement('span');
+        label.textContent = 'Remove PDF background';
+        const track = document.createElement('span');
+        track.className = 'track';
+        track.setAttribute('aria-hidden', 'true');
+        const thumb = document.createElement('span');
+        thumb.className = 'thumb';
+        track.appendChild(thumb);
+        btn.append(label, track);
+        btn.addEventListener('click', () => { setClear(!clearOn()); btn.setAttribute('aria-checked', String(clearOn())); });
+        const hint = document.createElement('p');
+        hint.className = 'v2-hint';
+        hint.setAttribute('data-pdf-clear-hint', '');
+        hint.textContent = 'Makes the white page transparent and shows the text in your theme\u2019s text colour. Works best with text PDFs.';
+        const h3 = grp.querySelector('h3');
+        if (h3 && h3.nextSibling) {
+            grp.insertBefore(btn, h3.nextSibling);
+            grp.insertBefore(hint, btn.nextSibling);
         }
         else {
-            rng.setStart(anchor.startContainer, anchor.startOffset);
-            rng.setEnd(c.startContainer, c.startOffset);
-        }
-        sel().removeAllRanges();
-        sel().addRange(rng);
-    };
-    const start = () => {
-        if (!down)
-            return;
-        const c = caretAt(down.x, down.y), w = c && wordAt(c);
-        if (!w)
-            return;
-        active = true;
-        anchor = w;
-        sel().removeAllRanges();
-        sel().addRange(w);
-        if (navigator.vibrate) {
-            try {
-                navigator.vibrate(8);
-            }
-            catch { /* ignore */ }
-        }
-        // Tell the reader this touch is neither a tap nor a swipe, so lifting the finger does nothing else.
-        const stage = document.getElementById('stage');
-        if (stage) {
-            synth = true;
-            try {
-                stage.dispatchEvent(new PointerEvent('pointermove', { pointerId: down.id, pointerType: down.type, clientX: down.x, clientY: down.y + 11, bubbles: true }));
-            }
-            catch { /* ignore */ }
-            synth = false;
+            grp.append(btn, hint);
         }
     };
-    window.addEventListener('pointerdown', (e) => {
-        if (bar && !bar.contains(e.target))
-            clearBar();
-        active = false;
-        clearTimeout(timer);
-        down = null;
-        if (e.pointerType === 'mouse' || !e.target?.closest?.('.pdf-text'))
-            return;
-        down = { id: e.pointerId, x: e.clientX, y: e.clientY, type: e.pointerType };
-        timer = window.setTimeout(start, 430);
-    }, { capture: true, passive: true });
-    window.addEventListener('pointermove', (e) => {
-        if (!down || e.pointerId !== down.id || synth)
-            return;
-        if (!active) {
-            if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 8) {
-                clearTimeout(timer);
-                down = null;
-            }
-            return;
-        }
-        e.stopImmediatePropagation();
-        extend(e.clientX, e.clientY);
-    }, { capture: true });
-    const end = (e) => {
-        if (!down || e.pointerId !== down.id)
-            return;
-        clearTimeout(timer);
-        const was = active;
-        active = false;
-        down = null;
-        if (was)
-            showBar();
-    };
-    window.addEventListener('pointerup', end, { capture: true });
-    window.addEventListener('pointercancel', end, { capture: true });
+    new MutationObserver(inject).observe(document.body, { childList: true, subtree: true });
 }
