@@ -8,6 +8,7 @@ import { mountLibrary } from './library.js';
 import { mountReader } from './reader/index.js';
 import { mountDiscover } from './discover.js';
 import { mountTheme } from './theme.js';
+import { mountPdfSelect } from './pdf-select.js'; // PDF SELECT
 function start() {
     if (!window.__reader)
         return;
@@ -19,6 +20,7 @@ function start() {
     mountLibrary();
     mountReader();
     mountDiscover();
+    mountPdfSelect(); // PDF SELECT
 }
 if (document.readyState === 'loading')
     document.addEventListener('DOMContentLoaded', start);
